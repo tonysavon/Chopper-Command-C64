@@ -1,9 +1,20 @@
-Chopper Command C64
+Chopper Command C64 - Version 1.1
 
 Coded by Antonio Savona
 Gfx by Steven Day
 Music by Saul Cross
 Sfx by Flemming Martins
+
+What's New in Version 1.1:
+- Automatic PAL / NTSC / Old-NTSC timing compensation.
+- Atari 2600-faithful enemy AI (distinct jet vs. helicopter speeds, steady
+  vertical bobbing, asymmetric turns, and off-screen convoy attacks).
+- Overhauled enemy missiles (convoy bomb drops, stationary flares,
+  wave-accurate Stage-1 flight, and slower Stage-2 splits).
+- Faster, Atari-matched convoy drift speed and refined chopper controls.
+- Atari-style respawn flow (waits for stick/fire after GET READY, zero
+  post-spawn invincibility, surviving enemy redeployment), 6 max reserves
+  (7 total choppers), and wave bonus awarded before life loss on final ram.
 
 --------------------------------------------------------------------------
 
@@ -37,7 +48,7 @@ system to TV, then repeat steps 1-2.
 5. Press fire button sto start.
 
 6. Allow helicopter to position itself on left side of screen.  
-Action begins as soon as your helicopter is deployed, but you can press
+Action begins once you move the joystick or press fire; you can press
 spacebar to pause the game.
 
 7. Pressing the button will fire cannons.  Holding the button down will

@@ -19,7 +19,7 @@ Coded by Antonio Savona
 	.return result
 }
 
-.const sid =  LoadSid("..\sid\chopper_command_c64.sid")
+.const sid =  LoadSid("../sid/Chopper_Command_C64.sid")
 
 //allocates page zero
 .const sprf  = reservep0(8)
@@ -32,8 +32,8 @@ Coded by Antonio Savona
 .const shadowd01e = reservep0(1)
 
 .const level = reservep0(1) 
-.const enemy_level_xspeed = reservep0(2) // horizontal speed of the enemies, a function of the level
-.const enemy_level_yspeed = reservep0(2) // vertical speed of the enemies, a function of the level
+.const enemy_heli_xspeed = reservep0(2) // 8.8 fixed-point horizontal speed of enemy choppers
+.const enemy_jet_xspeed  = reservep0(2) // 8.8 fixed-point horizontal speed of enemy jets
 .const score = reservep0(6)
 
 
@@ -41,14 +41,10 @@ Coded by Antonio Savona
 .const tozerosize = p0current //during init, we zero from sprxl to here
 
 .const nenemies = reservep0(1)	//number of enemies left
-.const nvans	= reservep0(1)  //number of trucks left
 .const lives = reservep0(1)		//lives
 
 //upon starting a mission, the chopper enjoys a little bit of invincibility.
 .const invincibility = reservep0(1)	
-//invincibility can be explicit (blink = 1) or not. when an enemy dies the player is granted 8 frames of invincibility
-//to let the explosion animation run.
-.const blink = reservep0(1)
 
 .const camera_x = reservep0(3) 		//left hand side of the viewport, in pixels, with subpixel accuracy. 
 
@@ -61,7 +57,7 @@ Coded by Antonio Savona
 .const flipclock = reservep0(1)		//when the elicopter changes direction, a counter is used to keep track of how many frames the intermediate sprite has been on display
 .const camera_target = reservep0(2)
 
-.const bulletspeed = reservep0(1)
+.const bullet_xspeed = reservep0(2)     // 8.8 fixed-point Stage-1 missile horizontal step
 
 .const redraw = reservep0(1)		//signals that all the objects have been updated and screen can be updated too
 .const hwscroll = reservep0(1)		//hw scroll (0..7)
@@ -75,13 +71,15 @@ Coded by Antonio Savona
 .const MAXY = 179 + 3
 .const MINY = 84 + 3 				//make sure that maxy-miny = 96-1. That's 12 chars minus one pixel
 
-.const ACCELERATION = %01000000		//you can play with this and enjoy a snappy or ultra un-responsive chopper. These default values seem to match the original's responsiveness
-.const DECELERATION = %00010000
+// Horizontal velocity is 8.8 fixed point and advances at the PAL game rate.
+.const ACCELERATION = $18
+.const DECELERATION = $18
+.const TURN_BRAKE = $50
+.const MAXSPEED = 5
+.const CAMERA_RIGHT_LOOK = 24
 
-.const MAXSPEED = 6 				//helicopter max horizontal speed in pixels per frame. This can be altered as well, but high values will make it hard for the camera to catch up
-
-.const ENEMY_MAX_XSPEED = 8 		//maximum pixel per frame speed for the enemies. Planes are 1 pixel per frame faster. Don't go too wild on this
-.const ENEMY_MAX_YSPEED = 4 
+// Cadet tiers are zero-based. Keep playing at the final tier.
+.const LAST_LEVEL = 9
 
 
 
@@ -98,19 +96,19 @@ Coded by Antonio Savona
 
 .pc = $3800 "charset"
 charset:
-.const bgcharset = LoadBinary("..\bg\bg.imap")
+.const bgcharset = LoadBinary("../bg/bg.imap")
 .fill bgcharset.getSize(),bgcharset.get(i)
 clouds_charset:
-.const clcharset = LoadBinary("..\bg\clouds.imap")
+.const clcharset = LoadBinary("../bg/clouds.imap")
 .fill clcharset.getSize(),clcharset.get(i)
 .align $8
 radar_mountains:
-.import binary "..\radar\mountains.imap"
+.import binary "../radar/mountains.imap"
 
 .align $10
 .const VANCHAR = (* - charset) / 8
 van_char:
-.const van_png = LoadPicture("..\sprites\charvan.png")
+.const van_png = LoadPicture("../sprites/charvan.png")
 .for (var x = 0; x < 4; x++)
 	.for (var y = 0; y < 8; y++) 
 		.byte van_png.getSinglecolorByte(x,y)
@@ -169,7 +167,7 @@ van_char:
 //mastering the art of pixelling!
 
 //this picture contains the large GAME OVER and GETREADY signs
-.const grgo = LoadPicture("..\assets\grgo.png")
+.const grgo = LoadPicture("../assets/grgo.png")
 
 //target area for game over and get ready signs
 bigsign_area:
@@ -196,31 +194,31 @@ radar_map:
 
 .pc = $2900 "sprites"
 hero_sprite:
-:LoadSprites("..\sprites\hero.bin",0,4)
+:LoadSprites("../sprites/hero.bin",0,4)
 .fill 4 * 64,0
-:LoadSprites("..\sprites\hero.bin",8,2)
+:LoadSprites("../sprites/hero.bin",8,2)
 
 bullet_sprites:
-.import binary "..\sprites\bullet.bin"
+.import binary "../sprites/bullet.bin"
 enemy1_sprite:
-:LoadSprites("..\sprites\enemy1.bin",0,4)
+:LoadSprites("../sprites/enemy1.bin",0,4)
 .fill 4 * 64,0
 
 enemy2_sprite:
-:LoadSprites("..\sprites\enemy2.bin",0,3)
+:LoadSprites("../sprites/enemy2.bin",0,3)
 .fill 2 * 64,0
 
 hud_chopper_sprite:
-.import binary "..\sprites\hud_chopper.bin"
+.import binary "../sprites/hud_chopper.bin"
 explosion_sprite:
-.import binary "..\sprites\explosion.bin"
+.import binary "../sprites/explosion.bin"
 
 score_sprites:
 .fill 64 * 2, 0
 
 
 logo_sprites:
-	.var logopic = LoadPicture("..\assets\activisionlogo2.png",List().add($0000ff, $000000, $ffffff, $5c4700))
+	.var logopic = LoadPicture("../assets/activisionlogo2.png",List().add($0000ff, $000000, $ffffff, $5c4700))
 	.for (var s=0;s<6;s++)
 	{
 		.for (var y=0; y<21; y++)
@@ -229,7 +227,7 @@ logo_sprites:
 		.byte 0
 	}
 logo_bars:
-	.var barpic = LoadPicture("..\assets\activisionlogo_bands.png",List().add($0000ff, $ffffff))
+	.var barpic = LoadPicture("../assets/activisionlogo_bands.png",List().add($0000ff, $ffffff))
 	.for (var y=0; y<21; y++)
 		.for (var x=0; x<3; x++)
 			.byte barpic.getSinglecolorByte(x,y) 
@@ -242,7 +240,7 @@ empty_sprite:
 .align $100 
 .pc = * "bgpattern"
 bgpattern:
-.const bgmap = LoadBinary("..\bg\bg.iscr")
+.const bgmap = LoadBinary("../bg/bg.iscr")
 .const bgpattern_borderchar = bgmap.get(5 * 40)
 
 
@@ -259,7 +257,7 @@ bgpattern:
 //cloud pattern
 .align $100
 cloudpattern:
-.const clmap = LoadBinary("..\bg\clouds.iscr")
+.const clmap = LoadBinary("../bg/clouds.iscr")
 .for (var i=0; i<4; i++)
 	.fill 16,clmap.get(i) +  [clouds_charset - charset]/8
 .for (var i=0; i<4; i++)
@@ -364,26 +362,16 @@ main:
 				}
 				
 						
-				//disable NMI
-				lda #<irq_bg0.any_rti    
-		        sta $fffa       
-		        lda #>irq_bg0.any_rti    
-		        sta $fffb        
-		        lda #$00        // stop Timer A
-		        sta $DD0E       //
-		        sta $DD04       // set Timer A to 0, after starting
-		        sta $DD05       // NMI will occur immediately
-		        lda #$81        //
-		        sta $DD0D       // set Timer A as source for NMI
-		        lda #$01        //
-		        sta $DD0E       // start Timer A -> NMI
-				
-				
+				jsr title_music.stop
+				jsr video.detect
+
 		        jsr showpic
 		        
 	
 			ig:
 				sei
+				lda #0
+				sta $d01a
 				
 				jsr splash
 	
@@ -409,6 +397,9 @@ main:
 				lda #69 //73
 				sta $d012
 				
+				lda #0
+				sta redraw
+				sta video.game_tick
 				jsr init_game
 				jsr init_playfield
 				
@@ -417,7 +408,8 @@ main:
 			il:	
 				jsr init_level	
 				jsr enemies.deploy
-				jsr vans.deploy		
+				jsr vans.deploy
+				jsr radar.init
 			ih:
 				jsr hero.init
 	
@@ -426,13 +418,14 @@ main:
 			gameloop:
 	
 				jsr controls
-				jsr hero.update				
+				jsr camera.chase
+				jsr hero.update
+				jsr controls.fire_weapon
 				jsr vans.update
 				jsr enemies.update
 				jsr bullet.update
 				jsr radar.plot		
 				//jsr beam.update	//this is done in irq, to prevent some tearing effect on screen. Also, bullets will nicely get off screen when you die
-				jsr camera.chase
 				jsr plot_mountains
 				jsr rotor			
 				jmp testcollisions //we cant jsr because testcollision can break out from this loop		
@@ -449,7 +442,6 @@ main:
 
 //Tests some conditions that will break the main loop. Namely:
 //-all enemies destroyed:   start new level
-//-All vans destroyed:		game over
 //-Player out of choppers:  game over 			
 //furthermore, it checks for spacebar being pressed (pause) and then spacebar again (back to game)
 //testgamestatus is inline because it must be able to break out from the main loop
@@ -458,9 +450,6 @@ testgamestatus:
 				lda score + 5
 				cmp #9
 				beq !gameover+ //"good" gameover
-				
-				lda nvans
-				beq !gameover+ //bad gameover.
 				
 				lda nenemies
 				beq levelup
@@ -492,20 +481,33 @@ testgamestatus:
 					
 				
 			levelup:
-				
-				//update score.
-				//from the manual: Evrey time you complete a level, you get a bonus that is 100*level*ntrucksleft
-			
-				//wait some time with hero on display
+				// Award 100 points per surviving truck per tier, starting with tier 1.
 				lda #0
 				sta bullet.alive
 				sta bullet.alive + 1
-				
+
 				lda #$1f
 				jsr activewait
-				
+
+				jsr award_wave_bonus
+
+				lda score + 5
+				cmp #9
+				bne !+
+				jmp gameover
+			!:
+				lda level
+				cmp #LAST_LEVEL
+				bcs !deploy+
+				inc level
+			!deploy:
+				jmp il
+}
+
+award_wave_bonus:
+{
 				jsr eraseplayarea
-				
+
 				lda #[empty_sprite & $3fff] / 64
 				sta sprf + 2
 				sta sprf + 3
@@ -513,55 +515,49 @@ testgamestatus:
 				sta sprf + 5
 				sta sprf + 6
 				sta sprf + 7
-				
+
 				:sfx(sfx_bonus,2)
-	
+
 				lda level
-				cmp #10
-				bcc !ok+
-				lda #9
-			!ok:
-				sta p0tmp + 7 //multiplier
-				
+				sta p0tmp + 7 // zero-based multiplier for the loop below
+
 				ldx #11 //loops on vans
 			!v:	stx savex + 1
 				lda vans.status,x
 				beq !nextvan+
-			
+
 				lda #0
 				sta vans.status,x
-				
+
 				jsr vans.draw
-				jsr radar.plot_friends		
-				
+				jsr radar.plot_friends
+
 				lda p0tmp + 7
 				sta p0tmp + 6
-				
+
 			!:	lda #1
 				jsr add_score
 				dec p0tmp + 6
 				bpl !-
-		
+
 			!nextvan:
-			
 				ldx #$03
 			!delay:
 				jsr panelvsync
 				dex
 				bpl !delay-
-				
+
 			savex:
-				ldx #0	
+				ldx #0
 				dex
 				bpl !v-
-				
+
 				ldx #$0f
 			!:	jsr panelvsync
 				dex
 				bpl !-
-				
-				inc level
-				jmp il	
+
+				rts
 }			
 
 
@@ -792,13 +788,19 @@ irq_bg0:
 				lda #$c0
 				sta $d016
 			
-				//play music and effects
+				// Render every refresh and advance gameplay and sound at PAL speed.
+				lda #0
+				sta video.game_tick
+				jsr video.skip_frame
+				bcs !hold+
+				jsr combat.latch
 				jsr sid.play
-				
-				//reports to the game engine that objects have been placed and next frame can be calculated
 				lda #1
+				sta video.game_tick
 				sta redraw
-							
+			!hold:
+				jsr combat.show
+
 				lda #$d2-8
 				sta $d012
 				
@@ -1003,10 +1005,13 @@ irq_panel4:
 				lda #$06 
 				sta $d021
 				
-				//here it's safe to update the beams on screen
+				// Advance the beam only on gameplay ticks.
+				lda video.game_tick
+				beq !hold+
 				jsr beam.update
+			!hold:
 					
-				lda #$08
+				lda video.top_line
 				sta $d012
 				
 				lda #$1b
@@ -1134,7 +1139,7 @@ irq_top:
 				rti
 
 	centertable:
-	.fill 7,168+24-8*i
+	.fill 8,168+24-8*i
 }			
 		
 
@@ -1143,43 +1148,53 @@ irq_top:
 getready:
 {
 				jsr eraseplayarea
-	
+
 				lda #0 //getready
-				
 				jsr bigsign.init
-	
+
 				lda #0
 				sta bullet.alive
 				sta bullet.alive + 1
-				
-				lda #$3f
+
+				lda #$24
 				sta p0tmp + 7
-				
+
 				lda #$2c
 				sta enemies.updateonly
-				
-			!:	
+
+			!intro:
 				jsr panelvsync
-				
 				jsr bigsign.play
-				
-				//jsr controls
-				jsr hero.update				
-				
-				jsr vans.draw 
+				jsr hero.update
+				jsr vans.draw
 				jsr enemies.draw
 				jsr bullet.update
-				jsr radar.plot		
-				//jsr beam.update
+				jsr radar.plot
 				jsr camera.chase
 				jsr plot_mountains
 				inc clock
 				dec p0tmp + 7
-				bne !-
-							
+				bne !intro-
+
+			!wait_input:
+				jsr panelvsync
+				jsr hero.update
+				jsr vans.draw
+				jsr enemies.draw
+				jsr bullet.update
+				jsr radar.plot
+				jsr camera.chase
+				jsr plot_mountains
+				inc clock
+
+				lda $dc00
+				and #%00011111
+				cmp #%00011111
+				beq !wait_input-
+
 				lda #$20
 				sta enemies.updateonly
-					
+
 				jmp eraseplayarea
 }
 
@@ -1305,62 +1320,39 @@ init_game:
 //setup level difficulty
 init_level:
 {
+				ldx level
+				lda heli_xspeed_l,x
+				sta enemy_heli_xspeed
+				lda heli_xspeed_h,x
+				sta enemy_heli_xspeed + 1
 
-				lda #0
-				sta enemy_level_xspeed
-				lda level
-				lsr
-				ror enemy_level_xspeed
-				clc
-				adc #1
-				cmp #ENEMY_MAX_XSPEED
-				bcc !ok+
-				lda #0
-				sta enemy_level_xspeed
-				lda #ENEMY_MAX_XSPEED
-			!ok:
-				sta enemy_level_xspeed + 1
-				
-				ldx enemy_level_xspeed
-				lda enemy_level_xspeed + 1
-				
-				cmp #ENEMY_MAX_YSPEED
-				bcc !ok+
-				ldx #0
-				lda #ENEMY_MAX_YSPEED
-			!ok:
-				stx enemy_level_yspeed
-				sta enemy_level_yspeed + 1			
-			
-				
-				lda level
-				
-				clc
-				adc #3
-				cmp #16
-				bcc !ok+
-				lda #16
-			!ok:	
-				sta enemies.shootprob + 1
-				
-				lda #2
-				sta bulletspeed
-				lda level
-				cmp #4
-				bcc !done+
-				inc bulletspeed
-				cmp #09
-				bcc !done+
-				inc bulletspeed
-				cmp #14
-				bcc !done+
-				inc bulletspeed
-				cmp #19
-				bcc !done+
-				inc bulletspeed
-			!done:
-				
+				lda jet_xspeed_l,x
+				sta enemy_jet_xspeed
+				lda jet_xspeed_h,x
+				sta enemy_jet_xspeed + 1
+
+				cpx #3
+				bcc !cadet_bullet+
+				lda #$cc
+				ldy #$04
+				bne !store_bullet+
+			!cadet_bullet:
+				lda #$66
+				ldy #$02
+			!store_bullet:
+				sta bullet_xspeed
+				sty bullet_xspeed + 1
 				rts
+
+heli_xspeed_l:
+.byte $33, $33, $66, $66, $cc, $cc, $33, $33, $99, $99
+heli_xspeed_h:
+.byte $01, $01, $02, $02, $04, $04, $07, $07, $09, $09
+
+jet_xspeed_l:
+.byte $66, $66, $cc, $cc, $33, $33, $99, $99, $00, $00
+jet_xspeed_h:
+.byte $02, $02, $04, $04, $07, $07, $09, $09, $0c, $0c
 }
 
 init_playfield:
@@ -1417,84 +1409,14 @@ init_playfield:
 
 testcollisions:
 {
-				//test if we killed some enemy
-	
-				lda dontcheck
-				beq !skp+
-				dec dontcheck
-				jmp !next+
-				
-			!skp:	
-				
-				lda shadowd01f //spr-bg collision
-				sta p0tmp + 1
-	
-				and #%11100000 //hw sprites associated to enemies.
-				beq !next+	   //not really needed, but most of the times no collision would be effective, so we might as well skip the bit-wise test
-	
-				ldx #2 //hw sprites
-			!:
-				asl p0tmp + 1
-				bcc !nb+
-				
-				//an enemy was hit
-				ldy enemies.reverselut,x
-		
-				sty savey + 1
-				lda #2
-				ldx enemies.status,y
-				bmi !plane+
-				lda #1
-			!plane:
-				jsr add_score
-				dec nenemies
-						
-		savey:  ldy #0	
-				lda enemies.status,y
-				and #($ff - enemies.STATUS_ALIVE)
-				ora #enemies.STATUS_EXPLODING
-				sta enemies.status,y
-				lda #7
-				sta enemies.enemy_clock,y
-			
-				//we can destroy x because we are exiting the loop on x anyway
-			
-				lda radar.enemy_previous_addr,y
-				sta p0radar
-				ldx radar.enemy_previous_off,y
-				
-				lda radar.enemy_previous_y,y
-	
-				tay
-			
-				lda (p0radar),y
-				and andmask,x
-				sta (p0radar),y
-				iny
-				lda (p0radar),y
-				and andmask,x
-				sta (p0radar),y
-				
-				lda #9 
-				sta dontcheck
-				lda #10
-				sta invincibility
-				
-				:sfx(sfx_bexplosion,2)
-				
-				jmp !next+ //we can only kill one hw sprite per frame
-				
-			!nb:
-				dex
-				bpl !-
-				
-			!next:
-			
+				jsr combat.beam_hits
+
 				//test if a van has been hit
 				//vans can only be hit by the second bullet, so if that's not alive, let's pass
 				
 				lda bullet.alive + 1
-				beq !next+
+				cmp #1
+				bne !next+
 				
 				lda bullet.ypos + 1
 				cmp #MAXY + 0
@@ -1541,7 +1463,6 @@ testcollisions:
 				
 				
 			!hit:
-				dec nvans
 				tax
 				lda #0
 				sta vans.status,x
@@ -1561,99 +1482,26 @@ testcollisions:
 				lda invincibility
 				beq !ok+
 				dec invincibility
-				
-				lda blink
-				bne !+
-				jmp !done+
-			!:	
 				lda invincibility
 				and #1
-				
 				asl
 				adc #7
 				sta sprc
 				sta sprc + 1
-			
 				jmp !done+
+
 			!ok:
-				lda #0
-				sta blink
-				
-				lda shadowd01e
-				and #$3
-				beq !testbg+
-				
-				//sorry hero, you hit a enemy or a bullet. Rest in pieces.
-				//let's see if it's an enemy
-				lda shadowd01e
-				and #%11100000
-				beq !itwasabullet+
-				
-				sta p0tmp + 1
-				
-				
-				ldx #2 //hw sprites
-			!:
-				asl p0tmp + 1
-				bcc !nb+
-				
-				//an enemy was hit
-				ldy enemies.reverselut,x
-		
-				sty savey2 + 1
-				lda #2
-				ldx enemies.status,y
-				bmi !plane+
-				lda #1
-			!plane:
-				jsr add_score
-				dec nenemies
-						
-		savey2:  ldy #0	
-				lda enemies.status,y
-				and #($ff - enemies.STATUS_ALIVE)
-				ora #enemies.STATUS_EXPLODING
-				sta enemies.status,y
-				lda #7
-				sta enemies.enemy_clock,y
-			
-				//we can destroy x because we are exiting the loop on x anyway
-			
-				lda radar.enemy_previous_addr,y
-				sta p0radar
-				ldx radar.enemy_previous_off,y
-				
-				lda radar.enemy_previous_y,y
-	
-				tay
-			
-				lda (p0radar),y
-				and andmask,x
-				sta (p0radar),y
-				iny
-				lda (p0radar),y
-				and andmask,x
-				sta (p0radar),y
-				
-				lda #9 
-				sta dontcheck
-				lda #10
-				sta invincibility
-				
-				:sfx(sfx_bexplosion,2)
-				
-				jmp death //we can only kill one hw sprite per frame
-				
-			!nb:
-				dex
-				bpl !-	
-				
-			!itwasabullet:	
+				ldy combat.ram_target
+				bmi !testbg+
+				cpy #combat.MISSILE
+				beq !death+
+				jsr combat.destroy_enemy
+			!death:
 				jmp death
-				
+
 				//if it crushed into a char it must be a van
 			!testbg:		
-				lda shadowd01f
+				lda combat.bg_hits
 				and #$3
 				beq !done+		
 				
@@ -1699,7 +1547,6 @@ testcollisions:
 				
 			!hit:
 				
-				dec nvans
 				lda vans.reverselut,x
 				tax
 				lda #0
@@ -1728,8 +1575,8 @@ testcollisions:
 				sta sprc + 4
 				
 			!:	
-				jsr vsync
-				jsr vsync
+				jsr video.game_vsync
+				jsr video.game_vsync
 				ldx sprf + 4
 				inx
 				cpx #[explosion_sprite & $3fff] / 64 + 4
@@ -1744,8 +1591,6 @@ testcollisions:
 			!done:
 				jmp returnfromtestcollisions
 			
-	dontcheck:
-	.byte 0
 }
 
 
@@ -1760,7 +1605,7 @@ death:
 			!:	inc sprc		//nice old-school color-cycle
 				inc sprc + 1
 				jsr enemies.draw
-				jsr vsync
+				jsr video.game_vsync
 				dec p0tmp + 7
 				bne !-		
 				
@@ -1874,7 +1719,7 @@ death:
 				:sfx(sfx_bexplosion,2)
 				ldy #8
 			!skp:
-				jsr vsync
+				jsr video.game_vsync
 				iny
 				cpy #$40
 				bne !-
@@ -1885,11 +1730,39 @@ death:
 				sta sprf + 1
 				sta sprf + 2
 				sta sprf + 3
-					
-				dec lives
-				bne !ok+
+
+				lda nenemies
+				bne !mid_wave+
+
+				lda #0
+				sta bullet.alive
+				sta bullet.alive + 1
+				jsr award_wave_bonus
+
+				lda score + 5
+				cmp #9
+				bne !+
 				jmp gameover
-			!ok:				
+			!:
+				dec lives
+				bne !next_wave+
+				jmp gameover
+			!next_wave:
+				lda level
+				cmp #LAST_LEVEL
+				bcs !+
+				inc level
+			!:
+				jmp il
+
+			!mid_wave:
+				dec lives
+				bne !respawn+
+				jmp gameover
+			!respawn:
+				jsr vans.reset_pos
+				jsr enemies.redeploy
+				jsr radar.init
 				jmp ih
 			
 }
@@ -2036,7 +1909,6 @@ clear_irq:
 .import source "hero.asm"
 .import source "camera.asm"
 .import source "weapons.asm"
-.import source "enemies.asm"
 .import source "hud.asm"
 .import source "radar.asm"
 .import source "splash.asm"
@@ -2056,9 +1928,18 @@ screen40h:
 
 
 .pc = $6000 "splash screen scr"
-.import binary "..\assets\credits.scr"
+.import binary "../assets/credits.scr"
+.pc = $6400 "video and title music timing"
+.import source "timing.asm"
+
+.pc = * "combat"
+.import source "combat.asm"
+
+.pc = * "enemies"
+.import source "enemies.asm"
+
 .pc = $4000 "splash screen map"
-.import binary "..\assets\credits.map"
+.import binary "../assets/credits.map"
 
 //Saul Cross' Amazing tune
 .pc = $7000 "sid"

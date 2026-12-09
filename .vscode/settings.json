@@ -1,0 +1,9 @@
+{
+  "files.associations": {
+    "*.asm": "kickassembler"
+  },
+  "kickassembler.startup": "src/game.asm",
+  "kickassembler.assembler.option.outputDirectory": "build",
+  "kickassembler.assembler.option.viceSymbols": true,
+  "kickassembler.assembler.option.outputKeepsSourceHierarchy": false
+}

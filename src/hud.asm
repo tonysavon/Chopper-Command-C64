@@ -61,7 +61,7 @@ add_score:
 			beq !skp+
 		
 			lda lives
-			cmp #6
+			cmp #7
 			bcs !skp+
 			inc lives
 		!skp:	

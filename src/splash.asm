@@ -44,8 +44,7 @@ splash:
 {
 				lda #0
 				jsr sid.init
-nosid:
-				sei
+				jsr title_music.start
 
 				lda #0
 				sta $d021
@@ -69,8 +68,6 @@ nosid:
 			
 			loop:		
 				jsr vsync
-				jsr random_
-				jsr sid.play
 				
 				lda #2
 				sta $dd00
@@ -79,6 +76,13 @@ nosid:
 				lda #$3b
 				sta $d011
 				
+				jsr video.skip_frame
+				bcs !hold+
+				jsr random_
+				// Trigger a CIA2 NMI early in the frame, clear of the title split.
+				lda #$19
+				sta $dd0e
+			!hold:
 				lda #180
 			!:	cmp $d012
 				bcs !-
@@ -102,6 +106,7 @@ nosid:
 				
 				
 			!exit:
+				jsr title_music.stop
 				lda #1
 				jsr sid.init
 				rts

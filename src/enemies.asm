@@ -1,38 +1,35 @@
-/*
-Enemies move within an horizontal range of 256 pixels, centered in the central truck of one of the four convoys
-The original Activision game moves the enemies quite randomly. Horizontally, they go end to end thorugh this range, but they can also randomly change their direction.
-Planes are slightly faster than the helicopters in their horizontal movement, but helicopters move vertically a bit more "aggressively".
-This aspect is quickly lost as you progress through the first waves as all enemies max out in their craziness scale and behave identically.
-In fact, enemies top speed is a function of the level. 
-My implementation, recreates the origina logic, which was slotted to cope with memory limitations, but allows for finer tuning
-When an enemy initiates a movement, the horizontal speed is (f(direction) + f(level) + boost) pixels per second. 
-	boost is 0 or 1 pixel per frame, according to a random value.
-	f(direction) = 1 if going right, 0 if going left. This is because the "world" moves left at 1 pixel per frame anyway and this compensates it
-Shooting happens also randomly but r-test is so frequent that it ends up feeling more like "whoever can, shoots"
-I don't particularly love this aspect, but it is a landmark feature of the original, therefore it stays.
-*/
+// Each convoy group carries three aircraft slots with separate altitude bands.
+// Their positions drift with the convoy. Aircraft in view can turn, change
+// altitude, and launch a missile when the shared missile pair is available.
 
 enemies:
 {
 	.label STATUS_PLANE = 		%10000000	//plane or chopper. 0 = chopper, 1 = plane
 	.label STATUS_ALIVE 	 = 	%01000000	//alive
-	.label STATUS_XDIRECTION = 	%00000001	//going left or right. 0 = goes right, 1 goes left 
-	.label STATUS_YDIRECTION = 	%00000010	//going up or down. 0 = goes down, 1 = goes up 
-	.label STATUS_YMOVES	 =  %00000100	//moves vertically. 1 = moves vertically in the direction of STATUS_YDIRECTION, 0 = still
-	.label STATUS_XBOOST	 =  %00001000	//has a boost in horizontal speed. 0 = no boost, 1 = boost.
-	.label STATUS_YBOOST	 =  %00010000	//has a boost in vertical speed. 0 = no boost, 1 = boost.
-	.label STATUS_EXPLODING	 =  %00100000   //if the enemy is exploding it won't interact with the rest of the world.	
+	.label STATUS_EXPLODING	 =  %00100000   //if the enemy is exploding it won't interact with the rest of the world.
+	.label STATUS_XDIRECTION = 	%00000001	//going left or right. 0 = goes right, 1 goes left
+
+	.const PATROL_LEFT            = 4
+	.const PATROL_RIGHT           = 251
+	.const EARLY_TURN_X           = 68    // ~26% across patrol span, matching Atari Zone 2 ($28/$9C)
+	.const MIN_YDELTA             = 4
+	.const MAX_YDELTA             = 20    // 17px band height, matching Atari's 15-16 scanline bands
+	.const YDIR_HOLD_FRAMES       = 5     // 5 frames @ 50Hz = 0.10s, matching Atari's 6 frames @ 60Hz
+	.const OFFSCREEN_ATTACK_TICKS = 213   // 213 frames @ 50Hz = 4.26s, matching Atari's 256 frames @ 60Hz
 	 
 	//call at level start to place the enemies
 	deploy:
-			ldx #12
-			stx nenemies
-	
-			dex
+			lda #12
+			sta nenemies
+
+	redeploy:
+			lda nenemies
+			sta p0tmp
+
+			ldx #0
 		!:
 			lda #0
 			sta xdelta_sub,x
-			sta ydelta_sub,x
 			sta enemy_clock,x
 			
 			lda enemypos_init_l,x
@@ -52,17 +49,34 @@ enemies:
 			
 			lda random_.random + 0
 			anc #15
-			adc #4			//range 4-19 on a possible movement range of 0-24
+			adc #4			//range 4-19 within MIN_YDELTA..MAX_YDELTA
 			sta ydelta,x	
 			
+			lda p0tmp
+			beq !dead_slot+
+			dec p0tmp
 			lda random_.random + 2
-			and #[STATUS_PLANE | STATUS_XDIRECTION | STATUS_YDIRECTION]
+			and #[STATUS_PLANE | STATUS_XDIRECTION]
 			ora #STATUS_ALIVE
+			bne !store_status+
+		!dead_slot:
+			lda #0
+		!store_status:
 			sta status,x
 			
-			dex
-			bpl !-			
+			inx
+			cpx #12
+			bne !-			
 			
+			lda #0
+			sta phase_timer
+			sta early_turn
+			sta vertical_pattern
+			lda #1
+			sta ydir_timer
+			lda #OFFSCREEN_ATTACK_TICKS
+			sta offscreen_attack_timer
+
 			lda #$20  //jsr
 			sta updateonly
 						
@@ -70,26 +84,57 @@ enemies:
 
 		//First part of the AI of the enemies.
 		update:
-			//first we move the centre of gravity one pixel to the left, so the motion range is in sync with the vans
+			// Move all 12 patrol anchors left in lockstep with the convoy.
 			ldx #11
-			lda #$ff
-		!:	dcp xpos_l,x
-			beq !luf+ 
-		!next:
+		!:
+			sec
+			lda xpos_l,x
+			sbc vans.convoy_step
+			sta xpos_l,x
+			lda xpos_h,x
+			sbc #0
+			bpl !no_wrap+
+			clc
+			adc #$0a
+		!no_wrap:
+			sta xpos_h,x
 			dex
 			bpl !-
+			jmp !ai_tick+
+
+		!ai_tick:
+			dec phase_timer
+			bpl !phase_ok+
+			lda #0
+			ldx level
+			cpx #3
+			bcs !store_phase+
+			lda #3
+			sec
+			sbc level
+		!store_phase:
+			sta phase_timer
+			jsr random_
+			lda random_.random
+			eor speed + 1
+			eor camera_x + 1
+			and #1
+			sta early_turn
+		!phase_ok:
+
+			dec ydir_timer
+			bne !ydir_ok+
+			lda #YDIR_HOLD_FRAMES
+			sta ydir_timer
+			jsr random_
+			lda random_.random
+			sta vertical_pattern
+		!ydir_ok:
+
+			jsr random_
+			lda random_.random
+			sta frame_fire_pick
 			jmp !displ+
-		!luf:	
-			dcp xpos_h,x
-			beq !wrap+
-			jmp !next-
-			
-		!wrap:
-			lda #$09
-			sta xpos_h,x
-			lda #$ff
-			sta xpos_l,x
-			jmp !next-
 
 			
 			
@@ -277,168 +322,199 @@ enemies:
 			bmi !done+
 			jmp !displayloop-	
 		!done:
+			lda updateonly
+			cmp #$20
+			bne !ret+
+			jsr offscreen_attack
+		!ret:
+			rts
 
+
+	offscreen_attack:
+			dec offscreen_attack_timer
+			bne !abort+
+			lda #OFFSCREEN_ATTACK_TICKS
+			sta offscreen_attack_timer
+
+			jsr random_
+			lda random_.random
+			and #$03
+			sta p0tmp
+			asl
+			clc
+			adc p0tmp
+			sta p0tmp		// base = group * 3 (0, 3, 6, 9)
+
+			// Skip if this group is currently on screen.
+			ldx #2
+		!chk_screen:
+			lda vans.reverselut,x
+			bmi !chk_enemy+
+			sec
+			sbc p0tmp
+			cmp #3
+			bcc !abort+
+		!chk_enemy:
+			lda reverselut,x
+			bmi !next_slot+
+			sec
+			sbc p0tmp
+			cmp #3
+			bcc !abort+
+		!next_slot:
+			dex
+			bpl !chk_screen-
+
+			// Require at least one alive enemy in the group.
+			ldx p0tmp
+			lda status,x
+			ora status + 1,x
+			ora status + 2,x
+			and #STATUS_ALIVE
+			beq !abort+
+
+			// 75% chance to destroy one of the 3 trucks (1..3 -> 0..2).
+			lda random_.random + 1
+			and #$03
+			beq !abort+
+			sec
+			sbc #1
+			clc
+			adc p0tmp
+			tax
+			lda #0
+			sta vans.status,x
+		!abort:
 			rts
 
 
 	move_enemy:
-	
-			//can it shoot
+			// Launch a missile if the shared pair is free and this slot matches this frame's pick.
 			lda bullet.alive
 			ora bullet.alive + 1
-			bne !next+	//all bullets are already on display
-			
-			jsr random_
-			lda random_.random
-	shootprob:		
-			cmp #4	//this is changed at level init 
-			
-			bcs !next+
-			
+			bne !horiz+
+
+			txa
+			eor frame_fire_pick
+			and #$03
+			bne !horiz+
+
 			jsr bullet.fire
-	
-		!next:	
-			lda #0
-			sta p0tmp + 4 //extra boost x
-			sta p0tmp + 5 //y
-			lda status,y 
-			and #STATUS_XBOOST
-			beq !skp+
-			inc p0tmp + 4
-		!skp:	
-			lda status,y 
-			and #STATUS_YBOOST
-			beq !skp+
-			inc p0tmp + 5			
-		!skp:	
-			
-			//dont move if first part of flipping animation is ongoing
-			lda enemy_clock,y
-			cmp #8
-			bcs !next+
-		
+
+		!horiz:
+			lda status,y
+			bmi !use_jet+
+			lda enemy_heli_xspeed
+			sta p0tmp + 4
+			lda enemy_heli_xspeed + 1
+			sta p0tmp + 5
+			jmp !got_speed+
+		!use_jet:
+			lda enemy_jet_xspeed
+			sta p0tmp + 4
+			lda enemy_jet_xspeed + 1
+			sta p0tmp + 5
+		!got_speed:
+
 			lda status,y
 			and #STATUS_XDIRECTION
 			bne !left+
-		//right
+
+		// Going right (relative to convoy)
+			lda xdelta,y
+			sta p0tmp + 6
 			lda xdelta_sub,y
 			clc
-			adc enemy_level_xspeed
+			adc p0tmp + 4
 			sta xdelta_sub,y
 			lda xdelta,y
-			adc enemy_level_xspeed + 1
-			adc #1
-			adc p0tmp + 4
+			adc p0tmp + 5
+			bcs !clamp_right+
+			cmp #PATROL_RIGHT
+			bcs !clamp_right+
 			sta xdelta,y
-			cmp #255 - 2 - ENEMY_MAX_XSPEED
-			bcc !testflip+
-			jmp !flip+
-			
+
+			lda early_turn
+			beq !vertical+
+			lda p0tmp + 6
+			cmp #EARLY_TURN_X
+			bcs !vertical+
+			lda xdelta,y
+			cmp #EARLY_TURN_X
+			bcc !vertical+
+			bcs !flip_x+
+
+		!clamp_right:
+			lda #PATROL_RIGHT
+			sta xdelta,y
+			jmp !flip_x+
+
 		!left:
 			lda xdelta_sub,y
 			sec
-			sbc enemy_level_xspeed
+			sbc p0tmp + 4
 			sta xdelta_sub,y
 			lda xdelta,y
-			sbc enemy_level_xspeed + 1
-			sbc p0tmp + 4
-			sta xdelta,y
-			cmp #ENEMY_MAX_XSPEED + 2 
-			bcs !testflip+
-			jmp !flip+	
-			
-		!testflip:
-			jsr random_
-			cmp status,y	
-			bne !next+
-			
-		!flip:
-			jsr random_
-			and #STATUS_XBOOST
-			sta xb + 1
-			lda status,y
-			and #$ff - STATUS_XBOOST
-			eor #STATUS_XDIRECTION
-		xb: ora #$00
-			sta status,y	
-
-			lda #16	//make sure it's even
-			sta enemy_clock,y
-						
-		!next:	//take care of vertical behavior
-		
-			lda status,y
-			and #STATUS_YMOVES
-			bne !moves+
-			jmp !testflip+
-			
-		!moves:	
-			lda status,y
-			and #STATUS_YDIRECTION
-			beq !up+
-			//down
-			lda ydelta_sub,y
-			clc
-			adc enemy_level_yspeed
-			sta ydelta_sub,y
-			lda ydelta,y
-			adc enemy_level_yspeed + 1
-			//adc #1
-			adc p0tmp + 5
-			sta ydelta,y
-			cmp #32 - 4 - ENEMY_MAX_YSPEED
-			bcc !testflip+
-			jmp !flip+
-			
-		!up:
-			lda ydelta_sub,y
-			sec
-			sbc enemy_level_yspeed
-			sta ydelta_sub,y
-			lda ydelta,y
-			sbc enemy_level_yspeed + 1
 			sbc p0tmp + 5
-			sta ydelta,y
-			cmp #ENEMY_MAX_YSPEED + 1 
-			bcs !testflip+
-			
-			jmp !flip+	
-			
-		!testflip: //vertically we test two things: changing from still to moving, and direction.
-			jsr random_ 
-			ora #STATUS_ALIVE  //the alive bit is always one in status,y, because the enemy is alive. so p = 1/128
-			cmp status,y	
-			bne !nostillchange+
-			//a change must occour.
-			lda status,y
-			eor #STATUS_YMOVES
-			sta status,y
-		!nostillchange:
-			//check if we at least flip direction
-			jsr random_
-			cmp status,y
-			bne !next+
+			bcc !clamp_left+
+			cmp #PATROL_LEFT
+			bcc !clamp_left+
+			sta xdelta,y
+			jmp !vertical+
 
-		!flip:
-			jsr random_
-			and #STATUS_YBOOST
-			sta yb + 1
+		!clamp_left:
+			lda #PATROL_LEFT
+			sta xdelta,y
+
+		!flip_x:
 			lda status,y
-			and #$ff - STATUS_YBOOST
-			eor #STATUS_YDIRECTION
-		yb: ora #$00
-			sta status,y	
-			
-	
-	!next:		
-	
-			rts		
+			eor #STATUS_XDIRECTION
+			sta status,y
+			lda #16
+			sta enemy_clock,y
+
+		!vertical:
+			lda vertical_pattern
+			cpx #0
+			beq !vbits+
+			lsr
+			lsr
+			cpx #1
+			beq !vbits+
+			lsr
+			lsr
+		!vbits:
+			and #$03
+			beq !move_up+
+			cmp #$03
+			beq !move_down+
+			rts
+
+		!move_up:
+			lda ydelta,y
+			cmp #MIN_YDELTA
+			bcc !vdone+
+			beq !vdone+
+			sec
+			sbc #1
+			sta ydelta,y
+		!vdone:
+			rts
+
+		!move_down:
+			lda ydelta,y
+			cmp #MAX_YDELTA
+			bcs !vdone-
+			clc
+			adc #1
+			sta ydelta,y
+			rts
 						
 			
 	.const init_list = List()
 		.for (var group = 0; group < 4; group ++)
 			.for (var i = 0; i < 3; i++)
-				.eval init_list.add($0000 + $180 + $280 * group - 48)
+				.eval init_list.add($0000 + $180 + $280 * group - 36)
 
 	enemypos_init_l:
 	.fill 12,<init_list.get(i)
@@ -469,9 +545,6 @@ enemies:
 	ydelta:
 	.fill 12,0
 	
-	ydelta_sub:
-	.fill 12,0
-	
 	enemy_clock:
 	.fill 12,0 //used for enemy animations
 	
@@ -482,6 +555,13 @@ enemies:
 	reverselut:	//this associates the hw sprite number (0-2) to the enemy logical number (0-11)
 	.fill 3, $ff //ff means it's not associated
 
+	phase_timer:            .byte 0
+	early_turn:             .byte 0
+	ydir_timer:             .byte 0
+	vertical_pattern:       .byte 0
+	frame_fire_pick:        .byte 0
+	offscreen_attack_timer: .byte 0
+
 }	
 
 
@@ -491,47 +571,56 @@ enemies:
 
 vans:
 {
+	.const CONVOY_SPEED_LO = $66   // 2.40 C64 px/frame @ 50Hz = 0.375 sw/s (matches Atari 1 px/f @ 60Hz)
+	.const CONVOY_SPEED_HI = 2
+
 	deploy:
-			ldx #12
-			stx nvans
+			ldx #11
+			lda #1
+		!:
+			sta status,x
 			dex
+			bpl !-
+
+	reset_pos:
+			ldx #11
 		!:
 			lda vanpos_init_l,x
 			sta xpos_l,x
 			lda vanpos_init_h,x
 			sta xpos_h,x
-			lda #1
-			sta status,x	
 			dex
 			bpl !-
-							
+			lda #0
+			sta convoy_sub
+			sta convoy_step
 			rts
-			
+
 	update:
-	
-			
-			//first move the vans
-			//we move all of them, regardless of their status, because it's not worth checking if they are alive at this stage 	
-			
+			lda convoy_sub
+			clc
+			adc #CONVOY_SPEED_LO
+			sta convoy_sub
+			lda #CONVOY_SPEED_HI
+			adc #0
+			sta convoy_step
+
 			ldx #11
-			lda #$ff
-		!:	dcp vans.xpos_l,x
-			beq !luf+ 
-		!next:
+		!:
+			sec
+			lda vans.xpos_l,x
+			sbc convoy_step
+			sta vans.xpos_l,x
+			lda vans.xpos_h,x
+			sbc #0
+			bpl !no_wrap+
+			clc
+			adc #$0a
+		!no_wrap:
+			sta vans.xpos_h,x
 			dex
 			bpl !-
 			jmp !displ+
-		!luf:	
-			dcp vans.xpos_h,x
-			beq !wrap+
-			jmp !next-
-			
-		!wrap:
-			lda #$09
-			sta vans.xpos_h,x
-			lda #$ff
-			sta vans.xpos_l,x
-			jmp !next-
 				
 		draw:
 		
@@ -683,6 +772,9 @@ vans:
 	
 	reverselut:
 	.fill 3, $ff
+
+	convoy_sub:  .byte 0
+	convoy_step: .byte 0
 	
 }		
 
@@ -702,44 +794,79 @@ bullet:
 			sta alive + 1
 			
 			lda #0
+			sta xpos_sub
 			sta xdir
 			sta ydir		
 	
 			jsr random_
+			lda level
+			cmp #3
+			lda random_.random
+			bcc !cadet+
+			and #$1f
+			bpl !scale_stage+
+		!cadet:
+			and #$3f
+		!scale_stage:
+			sta p0tmp + 4
 			lsr
-		
-			sta stage //random duration of stage one of the bullet, 0-127 frames	
-		
-			bcc !skp+
-				
-			ror ydir	//50% chance of also moving vertically (in the direction of the player)
+			lsr
+			lsr
+			sta p0tmp + 5
+			lda p0tmp + 4
+			sec
+			sbc p0tmp + 5
+			clc
+			adc #1
+			sta stage
 
-		
-			lda spry
-			cmp spry,x
-			bcs !skp+
-			inc ydir  //if hero chopper flies higher than enemy, bullet goes up.
-			
-		!skp:
-			
-		
+			lda random_.random + 1
+			and #$60
+			bne !aimed+
+			// 1/4 chance: vertical convoy bomb drop (vx = 0, vy = +1 down)
+			lda #1
+			sta ydir
+			bne !set_pos+
+
+		!aimed:
+			lda random_.random + 1
+			and #$02
+			beq !vert_aim+
+
 			lda sprxh
 			lsr
 			lda sprxl
 			ror
 			sta p0tmp + 4
-			
-			lda sprxh,x
+
+			lda sprxh + 5,x
 			lsr
-			lda sprxl,x
+			lda sprxl + 5,x
 			ror
 			cmp p0tmp + 4
-			
-			bcc !skp+
-		
-			inc xdir
-		
-		!skp:
+			bcc !shoot_right+
+			lda #$ff
+			bne !set_xdir+
+		!shoot_right:
+			lda #1
+		!set_xdir:
+			sta xdir
+
+		!vert_aim:
+			lda random_.random + 1
+			and #$01
+			beq !set_pos+
+			lda spry
+			cmp spry + 5,x
+			bcs !shoot_down+
+			lda #$ff
+			bne !set_ydir+
+		!shoot_down:
+			lda #1
+		!set_ydir:
+			sta ydir
+
+		!set_pos:
 			lda enemies.ypos,y
 			clc
 			adc enemies.ydelta,y
@@ -753,6 +880,10 @@ bullet:
 			sta xpos_l
 			lda enemies.xpos_h,y
 			adc #0
+			cmp #$0a
+			bcc !+
+			sbc #$0a
+		!:
 			sta xpos_h 
 			
 			rts		
@@ -773,74 +904,78 @@ bullet:
 			
 		!ok:
 			
-			lda	stage
-			beq !stage2+
-			bmi !stage2+
-			
-			sec
-			sbc bulletspeed
-			sta stage
-			
-			bcs !skp+
-			
-			lda #0
-			sta stage
-		!skp:
-			
+			lda stage
+			bne !+
+			jmp !stage2+
+		!:
+			dec stage
+
+			lda level
+			cmp #3
+			bcs !move_horiz+
+			lda enemies.phase_timer
+			bne !move_vert+
+
+		!move_horiz:
 			lda xdir
-			bne !left+
+			beq !done_stage1+
+			bmi !left+
 
 			//goes right
-			lda xpos_l
+			lda xpos_sub
 			clc
-			adc bulletspeed //#2
+			adc bullet_xspeed
+			sta xpos_sub
+			lda xpos_l
+			adc bullet_xspeed + 1
 			sta xpos_l
-			
 			lda xpos_h
 			adc #0
 			cmp #$0a
-			
 			bcc !skp+
 			sbc #$0a
 		!skp:
 			sta xpos_h
-			jmp !next+
+			jmp !disp+
 			
 		!left:
-			lda xpos_l
+			lda xpos_sub
 			sec
-			sbc bulletspeed //#2
+			sbc bullet_xspeed
+			sta xpos_sub
+			lda xpos_l
+			sbc bullet_xspeed + 1
 			sta xpos_l
-			
 			lda xpos_h
 			sbc #0
 			bpl !skp+
 			adc #$0a
 		!skp:	
-			sta xpos_h					
+			sta xpos_h
+			jmp !disp+
 		
-		!next: //vertical movement
+		!move_vert:
 			lda ydir
-			bpl !disp+ // no vertical movement
-			bne !up+
+			beq !done_stage1+
+			bmi !up+
 		//down
-			
 			inc ypos
 			inc ypos + 1
 			lda ypos
 			cmp #MAXY - 8
-			bcc !disp+
+			bcc !done_stage1+
 			lda #0
 			sta stage
-			jmp !disp+
+			beq !done_stage1+
 		!up:
 			dec ypos
 			dec ypos + 1
 			lda ypos
 			cmp #MINY + 8
-			bcs !disp+
+			bcs !done_stage1+
 			lda #0
 			sta stage
+		!done_stage1:
 			jmp !disp+
 					
 		!stage2:			
@@ -848,7 +983,8 @@ bullet:
 			lda alive
 			beq !skp+
 			lda ypos
-			sbc #4
+			sec
+			sbc #2
 			sta ypos
 			cmp #MINY - 8
 			bcs !skp+
@@ -859,7 +995,8 @@ bullet:
 			beq !skp+
 			bmi !skp+ 	//alive + 1 > 127 means the bullet sprite must be used for an explosion	
 			lda ypos + 1
-			adc #4
+			clc
+			adc #2
 			sta ypos + 1
 			cmp #MAXY + 8
 			bcc !skp+	
@@ -992,6 +1129,8 @@ bullet:
 		stage:	// the bullets are joined if stage > 0, otherwise they are moving vertically.
 		.byte 0 
 
+		xpos_sub:
+		.byte 0
 		xpos_l:
 		.byte 0
 		xpos_h:
@@ -1003,10 +1142,10 @@ bullet:
 		alive:
 		.byte 0,0
 		
-		//0 goes right, 1 goes left. A bullet always moves horizontally if stage >0
+		//0 stationary, 1 goes right, $ff goes left
 		xdir:
 		.byte 0
-		//0 goes down, 1 goes up, >=128 it doesn't move vertically
+		//0 stays level, 1 dives, $ff climbs
 		ydir:
 		.byte 0
 		

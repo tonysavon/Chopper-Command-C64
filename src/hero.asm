@@ -20,6 +20,7 @@ hero:
 		
 			sta speed
 			sta speed + 1
+			sta speed_sign
 
 			sta facing
 
@@ -31,16 +32,13 @@ hero:
 			sta beam.active
 			sta beam.active + 1
 								
-			lda #$08
-			sta testcollisions.dontcheck //we also init invincibility for the enemies here
-			
-			//grant 64 frames of invincibility wheneer the hero is initialized 
-			lda #$3f
+			lda #CAMERA_RIGHT_LOOK
+			sta camera.sub1 + 1
+
+			// Start play with zero post-spawn invincibility (Atari parity).
+			lda #0
 			sta invincibility
-			//and make it blink!
-			lda #1
-			sta blink
-					
+
 			//viewport is slightly ahead of the chopper, so while get ready is on display the camera gently catches up	
 			lda #$00
 			sta xpos + 2

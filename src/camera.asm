@@ -1,34 +1,16 @@
-/*
-at each frame the camera procedure checks the Chopper X position in world coordinates and chases a target.
-the target is not exactly the chopper, which would cause player to be centered on screen, but a point in space that is in front of the chopper.
-this makes sure that the camera is aware of where the chopper is facing and puts him nicely at one end of the viewport.
-C = Chopper, T = Camera Target [         ] = Viewport
-Chopper facing right: [ C   T     ]
-Chopper facing left:  [     T   C ]
-Finally the speed at which the camera chases the target is proportional to the distance from the target, which makes the effect smoother and more natural looking.
-while doing all this we must take care of the wraparound at $a00:
-If target is at position $80 and camera is at position $980, we don't want to move left by $900 pixels, but rather right by $100
-*/
+// The camera follows a point ahead of the helicopter so there is room to aim.
 camera:
 {
+	.const LEFT_LOOK = 320 - 72
+	.const LOOK_STEP = 4
+
 	chase:
-				//first, let's compute the target
-				//camera moves at a speed that is equal to the distance in pixel from the target / 256
-				
-				//p0tmp computes the target 
-	
-				lda #24
-				
+				lda #CAMERA_RIGHT_LOOK
 				ldx facing
-				beq !skp+
-				
-				lda #320-72
-		
-			!skp:
-				//now accumulator contains the desired target in the viewport distance
-				//we don't just put it there, we slowly get there from the current target.
-				
-				//sta sub1 + 1
+				beq !target+
+				lda #LEFT_LOOK
+			!target:
+				// Shift the look-ahead over several frames when the helicopter turns.
 				cmp sub1 + 1
 				beq !ok+
 				
@@ -36,12 +18,12 @@ camera:
 				
 				lda sub1 + 1
 				sec
-				sbc #8
+				sbc #LOOK_STEP
 				sta sub1 + 1
 				jmp !ok+
 				
 			!mustincrease:	
-				lda #8
+				lda #LOOK_STEP
 				clc
 				adc sub1 + 1
 				sta sub1 + 1
@@ -50,7 +32,7 @@ camera:
 
 				sec
 				lda xpos + 1
-		sub1:	sbc #24
+		sub1:	sbc #CAMERA_RIGHT_LOOK
 				sta p0tmp + 1
 				lda xpos + 2
 				sbc #0
@@ -58,7 +40,7 @@ camera:
 
 			
 				//p0tmp is the target.
-				//the first thing we need to do is to measure the distance between the camera and the target
+				// Move a quarter of the remaining distance along the short path around the map.
 			
 				//compute the two distances. Left and right
 					
