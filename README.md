@@ -4,6 +4,11 @@ https://csdb.dk/release/?id=180944
 Coded in 6510 Asm using KickAssembler.
 http://theweb.dk/KickAssembler/Main.html
 
+## Screenshots
+
+![Loading screen](screenshots/loading.png)
+![In-game](screenshots/ingame.png)
+
 ## Build and run
 
 Open this repository folder in VS Code with the Kick Assembler extension enabled.
